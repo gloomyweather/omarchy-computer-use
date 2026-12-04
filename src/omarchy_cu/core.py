@@ -31,10 +31,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import pause
+
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "omarchy-cu"
 HELPER_SRC = ROOT / "helper"
-PAUSE_FILE = CACHE / "paused"
 MAX_EDGE = int(os.environ.get("OMARCHY_CU_MAX_EDGE", "1280"))
 
 
@@ -68,7 +69,7 @@ def run(cmd: list[str], *, input: bytes | None = None, timeout: float = 20, chec
 
 def check_not_paused() -> None:
     """Called before every input action: enforces the kill switch and lights the indicator."""
-    if PAUSE_FILE.exists():
+    if pause.is_paused():
         raise CUError("computer use is PAUSED by the user (kill switch). Stop and ask the user; "
                       "they can resume with `omarchy-cu resume` or by clicking the on-screen pill.")
     mark_activity()
@@ -224,8 +225,9 @@ def _interactive_layer_open() -> bool:
 
 # ------------------------------------------------------------------- indicator
 
-ACTIVITY_FILE = CACHE / "activity"
-HIDE_SENT = CACHE / "overlay.hide-sent"
+INDICATOR_STATE = pause.indicator_dir()
+ACTIVITY_FILE = INDICATOR_STATE / "activity"
+HIDE_SENT = INDICATOR_STATE / "overlay.hide-sent"
 INDICATOR = os.environ.get("OMARCHY_CU_INDICATOR", "1") not in ("0", "false", "no")
 LAYER_SHELL_LIB = "/usr/lib/libgtk4-layer-shell.so"
 
@@ -234,7 +236,7 @@ def _overlay_pid() -> int | None:
     """PID of our running overlay, verified by its command line (a stale pidfile may name a reused pid:
     never signal an unrelated process)."""
     try:
-        pid = int((CACHE / "overlay.pid").read_text().strip())
+        pid = int((INDICATOR_STATE / "overlay.pid").read_text().strip())
         cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
     except (OSError, ValueError):
         return None
@@ -246,9 +248,16 @@ def ensure_overlay() -> None:
         return
     py = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else (shutil.which("python3") or "python3")
     env = dict(os.environ)
+    env["OMARCHY_CU_AGENT_NAME"] = _agent_label()
     env["LD_PRELOAD"] = LAYER_SHELL_LIB + (":" + env["LD_PRELOAD"] if env.get("LD_PRELOAD") else "")
+    overlay = Path(__file__).with_name("overlay.py")
+    command = [
+        py, "-I", "-c",
+        "import sys; sys.path.insert(0, sys.argv[1]); from omarchy_cu.overlay import main; sys.exit(main())",
+        str(overlay.parents[1]), str(overlay),
+    ]
     try:
-        subprocess.Popen([py, "-I", str(Path(__file__).with_name("overlay.py"))], env=env,
+        subprocess.Popen(command, env=env,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, close_fds=True)
     except OSError:
@@ -257,7 +266,7 @@ def ensure_overlay() -> None:
 
 def mark_activity() -> None:
     try:
-        CACHE.mkdir(parents=True, exist_ok=True)
+        ACTIVITY_FILE.parent.mkdir(parents=True, exist_ok=True)
         ACTIVITY_FILE.touch()
     except OSError:
         return
@@ -1035,6 +1044,7 @@ def _paste_text(text: str) -> None:
     waits PASTE_WAIT s so slow apps fetch the text first (`--paste-once` can't be used to detect the
     paste: Omarchy's clipboard history watcher is always the first reader)."""
     old = _clip_save()
+    check_not_paused()
     # --sensitive: keep it out of clipboard history (it may be a password)
     p = _wl_copy(text.encode(), "text/plain;charset=utf-8", sensitive=True)
     try:
@@ -1068,6 +1078,7 @@ def get_clipboard() -> str:
 
 
 def set_clipboard(text: str) -> None:
+    check_not_paused()
     p = _wl_copy(text.encode(), "text/plain;charset=utf-8")
     try:
         p.wait(timeout=5)
@@ -1302,7 +1313,8 @@ def doctor() -> list[tuple[str, bool, str]]:
         res.append(("pointer helper", True, str(helper_path())))
     except Exception as e:
         res.append(("pointer helper", False, str(e)))
-    res.append(("paused", not PAUSE_FILE.exists(), "run `omarchy-cu resume`" if PAUSE_FILE.exists() else "no"))
+    paused = pause.is_paused()
+    res.append(("paused", not paused, "run `omarchy-cu resume`" if paused else "no"))
     return res
 
 
@@ -1521,6 +1533,8 @@ def _agent_label() -> str:
         return n
     if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
         return "Claude"
+    if os.environ.get("CODEX_THREAD_ID"):
+        return "Codex"
     return "AI agent"
 
 

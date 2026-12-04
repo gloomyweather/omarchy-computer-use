@@ -1,6 +1,6 @@
 """Zero-dependency MCP stdio server exposing omarchy-cu as tools.
 
-Implements the subset of MCP needed by Claude Code and other clients:
+Implements the subset of MCP needed by Codex and other clients:
 initialize, ping, tools/list, tools/call (newline-delimited JSON-RPC 2.0 over stdio).
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ from .core import CUError
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 AUTO_SHOT = os.environ.get("OMARCHY_CU_AUTO_SCREENSHOT", "1") not in ("0", "false", "no")
 SETTLE = float(os.environ.get("OMARCHY_CU_SETTLE", "0.35"))
+ASK_LIMIT = os.environ.get("OMARCHY_CU_MCP_ASK_MAX_SECONDS")
 
 COORD_NOTE = ("Coordinates are in screen space = pixels of the full screenshot returned by `screenshot` "
               "(not zoom crops).")
@@ -149,7 +150,8 @@ TOOLS: list[dict] = [
                     "a pick list when options are given, free text otherwise. Use when the user is at the desktop "
                     "rather than the terminal (e.g. confirm before an irreversible GUI action). Returns null if dismissed.",
      "inputSchema": _obj({"question": _S, "options": {"type": "array", "items": _S},
-                          "timeout_seconds": _N}, ["question"])},
+                          "timeout_seconds": {**_N, "description": "Time to wait for an answer (Codex plugin caps it at 45 seconds)."}},
+                         ["question"])},
     {"name": "wait_for",
      "description": "Wait until text appears on screen (OCR) or a window (class/title) exists — or disappears with "
                     "gone=true. Better than fixed sleeps for loading screens.",
@@ -354,7 +356,10 @@ def call(name: str, a: dict) -> list[dict]:
         return [_txt("notified")]
 
     if name == "ask_user":
-        ans = core.ask_user(a["question"], a.get("options"), float(a.get("timeout_seconds", 300)))
+        timeout = float(a.get("timeout_seconds", 300))
+        if ASK_LIMIT:
+            timeout = min(timeout, float(ASK_LIMIT))
+        ans = core.ask_user(a["question"], a.get("options"), timeout)
         return [_txt(json.dumps({"answer": ans}, ensure_ascii=False))]
 
     if name == "wait_for":
@@ -424,7 +429,7 @@ def _handle(req: dict) -> dict | None:
             return {"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": v if v in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "omarchy-computer-use", "version": "0.2.0"},
+                "serverInfo": {"name": "omarchy-computer-use", "version": "0.2.2"},
                 "instructions": ("Desktop control for Omarchy/Hyprland. Start with `screenshot`. "
                                  "All coordinates are in the full-screenshot pixel space. Prefer `find_text`/"
                                  "`click_text` for text targets, `launch`/`focus_window`/`workspace` instead of "

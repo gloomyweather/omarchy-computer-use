@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import a11y, core
+from . import a11y, core, pause
 from .core import CUError
 
 HELP = """\
@@ -275,11 +275,12 @@ def _run(a) -> int:
                 import os, signal
                 os.kill(pid, signal.SIGTERM)
         print("running" if core._overlay_pid() else "not running"); return 0
-    if c == "pause" or (c == "toggle" and not core.PAUSE_FILE.exists()):
-        core.CACHE.mkdir(parents=True, exist_ok=True); core.PAUSE_FILE.touch(); core.mark_activity()
-        _notify("agent input PAUSED"); print("paused"); return 0
-    if c in ("resume", "toggle"):
-        core.PAUSE_FILE.unlink(missing_ok=True); core.mark_activity(); _notify("agent input allowed"); print("resumed"); return 0
+    if c in ("pause", "resume", "toggle"):
+        paused = pause.set_paused(None if c == "toggle" else c == "pause")
+        core.mark_activity()
+        _notify("agent input PAUSED" if paused else "agent input allowed")
+        print("paused" if paused else "resumed")
+        return 0
     if c == "build-helper":
         exe = core.CACHE / "bin" / "hypr-pointer"
         exe.unlink(missing_ok=True); print(core.helper_path()); return 0

@@ -9,6 +9,12 @@ window-relative extents + the Hyprland window position.
 """
 from __future__ import annotations
 
+import json
+import re
+import tempfile
+from pathlib import Path
+from uuid import uuid4
+
 from . import core
 from .core import CUError
 
@@ -117,28 +123,34 @@ def _resolve_window(window: str | None) -> dict:
 
 
 def tree(window: str | None = None, query: str = "", interactive_only: bool = True, limit: int = 250) -> dict:
-    """Flattened list of visible elements of a window: id (child-index path), role, name, states,
+    """Flattened list of visible elements of a window: snapshot id, role, name, states,
     actions, box + center in screen space."""
     Atspi = _atspi()
+    session = core.Hypr._sock()
     win = _resolve_window(window)
+    res = {"window": {k: win[k] for k in ("address", "class", "title", "box")}, "elements": []}
     app = _app_for_window(Atspi, win)
     if app is None:
-        return {"window": {k: win[k] for k in ("address", "class", "title", "box")}, "elements": [],
-                "note": "app exposes no accessibility tree (use OCR / screenshot)"}
+        _save_ids(session, win, {})
+        return {**res, "note": "app exposes no accessibility tree (use OCR / screenshot)"}
     frame = _frame_for_window(Atspi, app, win)
     if frame is None:
-        return {"window": {k: win[k] for k in ("address", "class", "title", "box")}, "elements": [],
-                "note": "can't tell which of the app's windows this is; focus it (focus_window) and retry"}
+        _save_ids(session, win, {})
+        return {**res, "note": "can't tell which of the app's windows this is; focus it (focus_window) and retry"}
     S = core.scale_factor()
     wx, wy = round(win["box"][0] / S), round(win["box"][1] / S)  # logical window origin
     q = query.lower().strip()
-    out: list[dict] = []
+    out = res["elements"]
+    snapshot = uuid4().hex
     seen = [0]
     fi = None
     for i in range(app.get_child_count()):
         if app.get_child_at_index(i) == frame:
             fi = i
             break
+    if fi is None:
+        _save_ids(session, win, {})
+        return {**res, "note": "the app's accessibility tree changed; call ui_tree again"}
 
     def walk(node, path: list[int], depth: int):
         if seen[0] > MAX_NODES or len(out) >= limit or depth > 60:
@@ -174,8 +186,8 @@ def tree(window: str | None = None, query: str = "", interactive_only: bool = Tr
                     actions = [ai.get_action_name(k) for k in range(ai.get_n_actions())]
             except Exception:
                 pass
-            item = {"id": f"e{len(out) + 1}", "path": ".".join(map(str, path)), "role": role, "name": name[:120],
-                    "_sig": [role, name]}
+            item = {"id": f"e{snapshot}-{len(out) + 1}", "path": ".".join(map(str, path)), "role": role, "name": name[:120],
+                    "_sig": [role, name, getattr(node, "path", None)]}
             st = _states(Atspi, node)
             if st:
                 item["states"] = st
@@ -202,9 +214,8 @@ def tree(window: str | None = None, query: str = "", interactive_only: bool = Tr
             if ch is not None:
                 walk(ch, path + [k], depth + 1)
 
-    walk(frame, [fi if fi is not None else 0], 0)
-    _save_ids(win["address"], {e["id"]: [e.pop("path"), *e.pop("_sig")] for e in out})
-    res = {"window": {k: win[k] for k in ("address", "class", "title", "box")}, "elements": out}
+    walk(frame, [fi], 0)
+    _save_ids(session, win, {e["id"]: [e.pop("path"), *e.pop("_sig")] for e in out})
     if len(out) >= limit:
         res["note"] = f"truncated at {limit} elements; pass query= to narrow"
     if not out:
@@ -215,51 +226,50 @@ def tree(window: str | None = None, query: str = "", interactive_only: bool = Tr
 IDS_FILE = core.CACHE / "ui-ids.json"
 
 
-def _save_ids(address: str, mapping: dict) -> None:
-    import json
+def _save_ids(session: str, win: dict, mapping: dict) -> None:
+    temp = None
     try:
-        core.CACHE.mkdir(parents=True, exist_ok=True)
-        IDS_FILE.write_text(json.dumps({"address": address, "ids": mapping}))
-    except OSError:
-        pass
+        IDS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=IDS_FILE.parent, delete=False) as file:
+            temp = Path(file.name)
+            json.dump({"session": session, "address": win["address"], "pid": win.get("pid"), "ids": mapping}, file)
+        temp.replace(IDS_FILE)
+    except OSError as e:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+        raise CUError(f"could not cache ui_tree: {e}") from e
 
 
-def _path_for(eid: str, address: str) -> tuple[str, list | None]:
-    """(child-index path, [role, name] recorded by ui_tree or None for a raw path id)."""
-    import json
-    if not eid.startswith("e"):
-        return eid, None  # raw child-index path
+def _cached_target(eid: str) -> tuple[str, int | None, str, list[str | None]]:
     try:
         data = json.loads(IDS_FILE.read_text())
-    except (OSError, ValueError):
-        raise CUError("no ui_tree cached; call ui_tree first")
-    if data.get("address") != address:
-        raise CUError("element ids belong to another window; call ui_tree for this window")
-    rec = data["ids"].get(eid)
-    if not rec:
-        raise CUError(f"unknown element {eid}; call ui_tree again")
-    if isinstance(rec, str):
-        return rec, None
-    return rec[0], rec[1:]
+        session, address, pid = data["session"], data["address"], data["pid"]
+        path, role, name, object_path = data["ids"][eid]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise CUError(f"unknown or stale element {eid}; call ui_tree again")
+    if session != core.Hypr._sock():
+        raise CUError("element id belongs to another Hyprland session; call ui_tree again")
+    return address, pid, path, [role, name, object_path]
 
 
-def _node_by_id(Atspi, win: dict, eid: str):
-    path, sig = _path_for(eid, win["address"])
+def _node_by_path(Atspi, win: dict, eid: str, path: str, sig: list[str | None] | None):
     app = _app_for_window(Atspi, win)
     if app is None:
         raise CUError("app exposes no accessibility tree")
     node = app
     try:
-        for part in path.split("."):
+        for depth, part in enumerate(path.split(".")):
             node = node.get_child_at_index(int(part))
             if node is None:
                 raise CUError(f"element {eid} no longer exists (UI changed); call ui_tree again")
+            if depth == 0 and node != _frame_for_window(Atspi, app, win):
+                raise CUError(f"element {eid} no longer belongs to this window; call ui_tree again")
     except ValueError:
         raise CUError(f"bad element id {eid!r}")
     if sig is not None:
-        # the path is only a position; make sure the same element still sits there
+        # A child-index path is positional. Compare the AT-SPI object path when the toolkit exposes it.
         try:
-            now = [node.get_role_name() or "", (node.get_name() or "").strip()]
+            now = [node.get_role_name() or "", (node.get_name() or "").strip(), getattr(node, "path", None)]
         except Exception:
             now = None
         if now != sig:
@@ -291,28 +301,35 @@ EDITABLE_ROLES = {"text", "entry", "password text", "search box", "spin button",
 def _grab_focus(node) -> bool:
     try:
         comp = node.get_component_iface()
-        return bool(comp is not None and comp.grab_focus())
-    except Exception:  # GTK4 answers with an AT-SPI error instead of False
+    except Exception:
+        return False
+    if comp is None:
+        return False
+    core.check_not_paused()
+    try:
+        return bool(comp.grab_focus())
+    except Exception:  # GTK4 can answer a failed focus request with an AT-SPI error.
         return False
 
 
 def act(eid: str, action: str = "click", text: str | None = None, window: str | None = None) -> str:
     """Perform an action on an element from `tree`: click (default action), focus, set_text,
     or any named action the element lists (e.g. 'activate', 'toggle', 'expand or contract')."""
-    if window is None:
-        import json
-        try:  # default to the window the ids came from
-            window = json.loads(IDS_FILE.read_text()).get("address")
-        except (OSError, ValueError):
-            window = None
     action = (action or "click").strip()
     if action == "set_text" and text is None:
         raise CUError("set_text needs text (use text=\"\" to clear the field)")
     core.check_not_paused()
-    core.mark_activity()
     Atspi = _atspi()
-    win = _resolve_window(window)
-    node = _node_by_id(Atspi, win, eid)
+    if eid.startswith("e"):
+        address, pid, path, sig = _cached_target(eid)
+        win = _resolve_window(window or address)
+        if win["address"] != address or win.get("pid") != pid:
+            raise CUError("element id belongs to another window; call ui_tree for this window")
+    else:
+        if not window or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", eid):
+            raise CUError("a raw child-index path needs an explicit window selector (or use an id from ui_tree)")
+        win, path, sig = _resolve_window(window), eid, None
+    node = _node_by_path(Atspi, win, eid, path, sig)
     name = node.get_name() or node.get_role_name()
     role = node.get_role_name() or ""
     editable = role in EDITABLE_ROLES or node.get_editable_text_iface() is not None
@@ -327,6 +344,7 @@ def act(eid: str, action: str = "click", text: str | None = None, window: str | 
         et = node.get_editable_text_iface()
         if et is None:
             raise CUError("element is not editable text")
+        core.check_not_paused()
         if not et.set_text_contents(text):
             raise CUError("app refused set_text")
         return f"set text of {name!r}"
@@ -350,6 +368,7 @@ def act(eid: str, action: str = "click", text: str | None = None, window: str | 
         idx = low.index(action.lower().replace(" ", ""))
     else:
         raise CUError(f"{name!r} has actions {names}, not {action!r}")
+    core.check_not_paused()
     if not ai.do_action(idx):
         raise CUError(f"action {names[idx]!r} failed")
     return f"{names[idx]} on {name!r}"

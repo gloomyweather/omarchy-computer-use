@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "omarchy-computer-use",
+  "version": "0.2.2",
+  "description": "Control the local Omarchy and Hyprland desktop with screenshots, OCR, accessibility, mouse, and keyboard.",
+  "author": {
+    "name": "gloomyweather",
+    "email": "228333338+gloomyweather@users.noreply.github.com"
+  },
+  "homepage": "https://gloomyweather.github.io/#computer-use",
+  "repository": "https://github.com/gloomyweather/omarchy-computer-use",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "Omarchy Computer Use",
+        "shortDescription": "Control Omarchy and Hyprland"
+      }
+    }
+  }
+}

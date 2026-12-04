@@ -18,9 +18,10 @@ import sys
 import time
 from pathlib import Path
 
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "omarchy-cu"
+from . import pause
+
+CACHE = pause.indicator_dir()
 ACTIVITY = CACHE / "activity"
-PAUSE = CACHE / "paused"
 PIDFILE = CACHE / "overlay.pid"
 HIDE_HOLD = float(os.environ.get("OMARCHY_CU_HIDE_HOLD", "1.5"))
 IDLE = float(os.environ.get("OMARCHY_CU_IDLE", "20"))
@@ -182,10 +183,7 @@ def main() -> int:
             click = Gtk.GestureClick()
 
             def on_click(*_a):
-                if PAUSE.exists():
-                    PAUSE.unlink(missing_ok=True)
-                else:
-                    PAUSE.touch()
+                pause.set_paused()
                 tick()
             click.connect("released", on_click)
             box.add_controller(click)
@@ -208,7 +206,7 @@ def main() -> int:
             last = ACTIVITY.stat().st_mtime
         except OSError:
             last = 0
-        paused = PAUSE.exists()
+        paused = pause.is_paused()
         active = (now - last) < IDLE or paused and (now - last) < IDLE * 3
         if paused != state["paused"]:
             state["paused"] = paused

@@ -7,4 +7,17 @@ py="${OMARCHY_CU_PYTHON:-}"
 if [[ -z $py ]]; then
   if [[ -x /usr/bin/python3 ]]; then py=/usr/bin/python3; else py=python3; fi
 fi
-exec "$py" -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from omarchy_cu.cli import main; sys.exit(main(sys.argv[1:]))' "$src" "$@"
+exec "$py" -I -c '
+import sys
+
+sys.path.insert(0, sys.argv.pop(1))
+if sys.argv[1:2] == ["mcp"]:
+    from omarchy_cu.session import restore_desktop_env
+    try:
+        restore_desktop_env()
+    except RuntimeError as error:
+        sys.exit(f"omarchy-cu: {error}")
+
+from omarchy_cu.cli import main
+sys.exit(main(sys.argv[1:]))
+' "$src" "$@"

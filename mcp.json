@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "omarchy-cu": {
+      "type": "stdio",
+      "command": "./bin/omarchy-cu",
+      "args": ["mcp"],
+      "env": {
+        "OMARCHY_CU_AGENT_NAME": "Codex",
+        "OMARCHY_CU_MCP_ASK_MAX_SECONDS": "45"
+      }
+    }
+  }
+}

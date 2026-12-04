@@ -1,6 +1,6 @@
 {
   "name": "omarchy-computer-use",
-  "description": "Computer use for Claude Code on Omarchy / Hyprland",
+  "description": "Computer use for AI agents on Omarchy / Hyprland",
   "owner": { "name": "gloomyweather", "email": "228333338+gloomyweather@users.noreply.github.com" },
   "plugins": [
     {

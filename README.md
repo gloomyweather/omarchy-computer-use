@@ -2,9 +2,9 @@
 
 computer use for ai agents on [omarchy](https://omarchy.org) and hyprland.
 
-your agent gets eyes and hands on the desktop: screenshots, mouse, keyboard, on-screen text (ocr), the accessibility tree, windows, workspaces, apps and the whole `omarchy` command center. it ships as a [claude code](https://claude.com/claude-code) plugin, and works with any other mcp client (codex, opencode, …) or straight from the shell.
+use Codex to take screenshots, find on-screen text with OCR, read the accessibility tree, send keyboard and pointer input, manage windows, and run Omarchy commands. the same tools are available from the shell or through MCP in clients such as [Claude Code](https://claude.com/claude-code) and OpenCode.
 
-no root, no `ydotool`, no daemons. it runs on a stock omarchy install.
+the desktop tools run with your normal user permissions on a stock Omarchy install.
 
 ![claude filling a libreoffice sheet through omarchy-cu, with the orange "claude is using your computer" frame around the screen](.github/screenshot.png)
 
@@ -15,9 +15,9 @@ no root, no `ydotool`, no daemons. it runs on a stock omarchy install.
 * **mouse and keyboard that just work on wayland**: a native virtual pointer (a tiny c helper, built on first use), `wtype` for unicode typing on any layout, real key combos and sequences.
 * **knows hyprland**: windows, workspaces, float / tile / fullscreen / move / resize / pin, launching apps by name like the launcher does. supports the new lua dispatch syntax (hyprland 0.55+, current omarchy) and the old one.
 * **knows omarchy**: ~400 system commands (themes, audio, display, wifi, toggles, …) are searchable and runnable, plus native popups to ask you a question and desktop notifications.
-* **one coordinate space**: every tool uses the pixels of the screenshot it returned. hidpi, fractional scaling and several monitors are mapped for you.
-* **you always know it's on**: a thin frame in your theme's color and a "claude is using your computer" pill while the agent acts. it hides itself for every capture, so it never ends up in the agent's screenshots.
-* **a kill switch**: click the pill or press `super + ctrl + alt + p` and all agent input stops until you resume.
+* **one coordinate space** — actions use the scaled Hyprland layout. screenshot results give the image origin for mapping crops and secondary monitors to that layout.
+* **on-screen indicator** — the frame and pill show which agent is using the desktop. they hide during screenshots and OCR.
+* **a kill switch** — click the indicator or run `omarchy-cu pause`. install with `--keybind` to also use `Super+Ctrl+Alt+P`.
 * **it won't hit its own terminal**: keystrokes into the agent's own window are refused, so a stray `escape` can't interrupt the agent itself.
 * **reads russian too**: ocr in english and russian out of the box, more languages with one package.
 
@@ -25,11 +25,11 @@ no root, no `ydotool`, no daemons. it runs on a stock omarchy install.
 
 * [omarchy](https://omarchy.org), or arch linux with hyprland. other wlroots compositors are not supported (window control talks to the hyprland socket).
 * python 3 with `python-gobject`. the cli and mcp server use only the standard library, gobject is needed for the accessibility tree and the indicator.
-* claude code, if you want the plugin. any mcp client otherwise.
+* a local Codex installation with `codex plugin` for the bundled plugin. the CLI and standalone MCP server can also be used independently.
 
 ### dependencies
 
-all from the official arch repos. `install.sh` installs whatever is missing, most of it ships with omarchy already.
+the packages are available from the official Arch repositories. `install.sh` installs missing capture, input, OCR, and build dependencies. on a minimal Hyprland install, also install the accessibility and indicator packages below to use those features.
 
 | package | what for |
 |---|---|
@@ -44,48 +44,46 @@ all from the official arch repos. `install.sh` installs whatever is missing, mos
 
 ## install
 
+on the Omarchy or Hyprland computer you want to control, clone the repo and run the installer.
+
 ```sh
-git clone https://github.com/gloomyweather/omarchy-computer-use ~/.local/share/omarchy-computer-use
+git clone https://github.com/gloomyweather/omarchy-computer-use.git ~/.local/share/omarchy-computer-use
 cd ~/.local/share/omarchy-computer-use
-./install.sh --keybind
+./install.sh --codex
 ```
 
-this:
+the installer sets up dependencies, builds the pointer helper, links the CLI to `~/.local/bin/omarchy-cu`, and installs the Codex plugin from the local marketplace. restart Codex and open a local session to load the `omarchy-cu` MCP server and the `computer-use` skill. in the Codex TUI, `/mcp` lists the server.
 
-1. installs the missing packages (asks for your sudo password if anything is missing),
-2. builds the pointer helper,
-3. links the cli to `~/.local/bin/omarchy-cu` and runs `omarchy-cu doctor`,
-4. installs the claude code plugin (the `computer` mcp server and the `computer-use` skill) from the bundled marketplace,
-5. with `--keybind`, binds the kill switch to `super + ctrl + alt + p` (your hyprland bindings file is backed up first).
-
-then restart claude code. `/mcp` should list `computer`.
+without a client flag, the installer selects Codex when available, then Claude Code, then the CLI alone.
 
 | flag | |
 |---|---|
-| `--keybind` | bind the kill switch |
-| `--codex` | also register the mcp server with codex cli |
-| `--no-claude` | skip the claude code plugin |
+| `--codex` | require Codex and install its plugin |
+| `--claude` | require Claude Code and install its plugin |
+| `--cli-only` | install just the CLI |
+| `--no-claude` | skip Claude Code in automatic mode |
+| `--keybind` | back up Hyprland's bindings file and bind `Super+Ctrl+Alt+P` to pause or resume input |
 
 other ocr languages: `OMARCHY_CU_OCR_INSTALL="eng rus deu" ./install.sh`.
 
-### claude code, by hand
+### install the Codex plugin manually
+
+run these commands from the checkout, after installing the CLI and its dependencies with `./install.sh --cli-only`.
 
 ```sh
-claude plugin marketplace add ~/.local/share/omarchy-computer-use
-claude plugin install omarchy-computer-use@omarchy-computer-use
+codex plugin marketplace add "$PWD"
+codex plugin add omarchy-computer-use@omarchy-computer-use
 ```
 
-### update
+if you previously registered this utility as a standalone server named `computer`, use `codex mcp get computer` to check its command. after moving to the plugin, remove that legacy registration with `codex mcp remove computer` if it points to this utility.
 
-```sh
-cd ~/.local/share/omarchy-computer-use && git pull && ./install.sh
-```
+to upgrade an existing installation, run `git pull --ff-only` and `./install.sh --codex` from the registered checkout, then restart Codex. use `codex plugin marketplace list` to find the registered checkout if you have more than one.
 
 ## usage
 
-### with claude code
+### with Codex
 
-just ask. the `computer-use` skill tells claude when and how to use the desktop:
+ask for a desktop task or invoke `$omarchy-computer-use:computer-use` directly.
 
 ```
 open files and make a folder called "drafts" in documents
@@ -97,25 +95,32 @@ put firefox on workspace 2 and the terminal next to it
 
 a few things worth knowing:
 
-* claude works on the screen you're looking at. it's best to give it its own workspace and watch, or to step away for a bit.
-* when it needs you, it asks with a native popup instead of guessing.
-* for web pages, claude prefers a browser tool (claude in chrome, playwright mcp, …) when one is connected, and uses computer use only for everything outside the page.
-* you can always take over: move the mouse, type, or press the kill switch.
+* Codex uses the local desktop session associated with Hyprland. you can pause input via the indicator or with `omarchy-cu pause`.
+* use a connected browser for page content. the desktop tool can handle system dialogs and other native windows.
 
-### with other agents
+### as a standalone MCP server
 
-any mcp client: command `~/.local/share/omarchy-computer-use/bin/omarchy-cu`, args `["mcp"]` (stdio).
+for Codex without the bundled plugin, add a stdio server in `~/.codex/config.toml`. use the absolute path to this checkout. `env_vars` forwards values from the local Codex process, and the longer tool timeout allows the popup's default five-minute wait.
 
 ```toml
-# codex: ~/.codex/config.toml (or ./install.sh --codex)
-[mcp_servers.computer]
-command = "/home/you/.local/share/omarchy-computer-use/bin/omarchy-cu"
+[mcp_servers.omarchy-cu]
+command = "/absolute/path/to/checkout/bin/omarchy-cu"
 args = ["mcp"]
+env_vars = [
+  "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE",
+  "DBUS_SESSION_BUS_ADDRESS", "XDG_CACHE_HOME", "XDG_DATA_DIRS",
+]
+tool_timeout_sec = 315
+
+[mcp_servers.omarchy-cu.env]
+OMARCHY_CU_AGENT_NAME = "Codex"
 ```
+
+for Claude Code, run `./install.sh --claude`. for other MCP clients, use the same command and `["mcp"]` arguments.
 
 ```jsonc
 // opencode.json
-{ "mcp": { "computer": { "type": "local", "command": ["/home/you/.local/share/omarchy-computer-use/bin/omarchy-cu", "mcp"] } } }
+{ "mcp": { "computer": { "type": "local", "command": ["/absolute/path/to/checkout/bin/omarchy-cu", "mcp"] } } }
 ```
 
 `skills/computer-use/SKILL.md` doubles as an `AGENTS.md` snippet for agents without skills.
@@ -130,11 +135,12 @@ omarchy-cu find "Sign in"             # ocr: center coordinates and boxes
 omarchy-cu click-text "Sign in"
 omarchy-cu click 640 360 --double
 omarchy-cu type "привет, world"; omarchy-cu key ctrl+Return
-omarchy-cu ui --window Files          # accessibility tree, then: omarchy-cu ui-do e12
+omarchy-cu ui --window Files          # accessibility tree and element IDs
+omarchy-cu ui-do '<element-id>'       # use an ID printed by the preceding command
 omarchy-cu launch "chromium https://example.com"
 omarchy-cu workspace 3
 omarchy-cu ask "deploy now?" yes no   # native popup, prints the answer
-omarchy-cu pause | resume | toggle    # kill switch
+omarchy-cu pause                      # kill switch; use resume or toggle as needed
 omarchy-cu doctor                     # checks every dependency
 omarchy-cu --help
 ```
@@ -159,17 +165,20 @@ omarchy-cu --help
 
 action tools return a fresh screenshot by default, pass `screenshot: false` to skip it.
 
+use the IDs from the latest `ui_tree` response in your cache. A new snapshot invalidates previous IDs, even when it shows the same window. For manual debugging, `ui_action` and `omarchy-cu ui-do` also accept a raw child-index path like `0.2.1` with an explicit window selector. Raw paths can change when the UI changes.
+
 ## safety
 
 * nothing runs as root. there is no `uinput` device: the pointer and keyboard are ordinary wayland clients, like any app on your desktop.
 * the indicator is on whenever the agent was active in the last 20 seconds. it turns red while paused.
-* paused means paused: every input tool refuses until you resume (`omarchy-cu resume`, the pill, or the key).
+* pause blocks new input and clipboard writes until you resume (`omarchy-cu resume`, the pill, or the key). You can still read the clipboard and release a held mouse button.
+* the CLI, MCP server and indicators share `~/.cache/omarchy-cu/paused` across cache settings. each Hyprland session has its own indicator. when a process sees an older pause marker in its custom `XDG_CACHE_HOME`, it transfers the pause to the shared location. after upgrading, restart MCP sessions and close any indicator still running the older version.
 * keystrokes into the agent's own terminal are refused. compositor binds like `super + 2` still work there.
-* screenshots stay on your machine, in `/tmp/omarchy-cu`. what the agent sends to its model is up to the agent.
+* the CLI saves PNG files in `/tmp/omarchy-cu` by default. MCP sends screenshot images to the connected client as part of the tool result.
 
 ## config
 
-environment variables, all optional:
+these variables configure the shell CLI. to pass custom values to a standalone Codex MCP server, put them in `[mcp_servers.omarchy-cu.env]` or add their names to `env_vars`.
 
 | var | default | |
 |---|---|---|
@@ -179,7 +188,8 @@ environment variables, all optional:
 | `OMARCHY_CU_OCR_LANGS` | auto | every installed one of eng / rus / ukr / deu / fra / spa, or e.g. `eng+rus` |
 | `OMARCHY_CU_INDICATOR` | `1` | the on-screen indicator |
 | `OMARCHY_CU_IDLE` | `20` | seconds of inactivity before the indicator hides |
-| `OMARCHY_CU_AGENT_NAME` | auto | name in the pill (`Claude` under claude code) |
+| `OMARCHY_CU_AGENT_NAME` | auto | name in the indicator, desktop notifications, and popups. the Codex plugin sets it to `Codex` |
+| `OMARCHY_CU_MCP_ASK_MAX_SECONDS` | unset | optional limit on how long an MCP popup waits for a reply. the Codex plugin sets it to `45` |
 | `OMARCHY_CU_COLOR` | theme accent | indicator color |
 | `OMARCHY_CU_ALLOW_SELF` | `0` | allow keyboard input into the agent's own terminal |
 | `OMARCHY_CU_OWN_WINDOW` | auto | address of the agent's own window, for terminals that run many windows in one process |
@@ -192,18 +202,23 @@ environment variables, all optional:
 * **`ui_tree` is empty**: the app doesn't expose accessibility. gtk apps do. qt apps need `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`, chromium and electron apps need `--force-renderer-accessibility`. ocr works everywhere else.
 * **ocr can't read cyrillic** (or another script): install the language, e.g. `sudo pacman -S tesseract-data-rus`. no restart needed.
 * **a `super + shift + …` bind doesn't fire**: binds with several modifiers often ignore virtual keyboards. use the native tools instead (`launch`, `window`, `workspace`, `omarchy`).
-* **`/mcp` doesn't list `computer`**: restart claude code after installing, or run `./install.sh` again.
+* **Codex doesn't list `omarchy-cu`** — restart Codex and open a local session. run `./install.sh --codex` again to see any plugin installation error.
+* **Codex reports multiple Hyprland sessions** — the launcher uses the session selected by the systemd user manager or the single matching instance. to select one explicitly, use the standalone MCP configuration and provide `HYPRLAND_INSTANCE_SIGNATURE` and `WAYLAND_DISPLAY` in the server's environment.
 
 ## how it works
 
 ```
 .claude-plugin/   plugin.json (with the `computer` mcp server), marketplace.json
+plugin.json       portable Codex plugin manifest
+mcp.json          Codex stdio launcher for the `omarchy-cu` server
 skills/           the computer-use skill: when and how the agent should use the desktop
 bin/omarchy-cu    launcher: cli + `mcp` stdio server
 src/omarchy_cu/   core.py     capture, input, ocr, hyprland, omarchy
                   a11y.py     accessibility tree (at-spi)
                   overlay.py  the indicator (gtk4 layer shell)
+                  pause.py    shared kill switch
                   server.py   mcp server
+                  session.py  Wayland session discovery for MCP launchers
                   cli.py      cli
 helper/           hypr-pointer.c: zwlr_virtual_pointer_v1 client, built on first use
 ```
@@ -212,11 +227,26 @@ screenshots come from `grim`, scaled down to one "screen space" so the model alw
 
 ## uninstall
 
+for the Codex plugin, run
+
+```sh
+codex plugin remove omarchy-computer-use@omarchy-computer-use
+codex plugin marketplace remove omarchy-computer-use
+```
+
+if you used the standalone Codex configuration, remove the `omarchy-cu` server with `codex mcp remove omarchy-cu`.
+
+for Claude Code, run
+
 ```sh
 claude plugin uninstall omarchy-computer-use@omarchy-computer-use
 claude plugin marketplace remove omarchy-computer-use
+```
+
+to remove the CLI link, run
+
+```sh
 rm ~/.local/bin/omarchy-cu
-rm -rf ~/.local/share/omarchy-computer-use ~/.cache/omarchy-cu
 ```
 
 if you used `--keybind`, remove the "pause agent computer use" lines from `~/.config/hypr/bindings.lua` (or `bindings.conf`).
